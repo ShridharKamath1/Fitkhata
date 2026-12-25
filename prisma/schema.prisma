@@ -1,0 +1,243 @@
+// Active Prisma Schema (SQLite default for one-command local dev)
+// For PostgreSQL production deployment, run `npm run db:postgres` (switches to schema.postgresql.prisma)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Gym {
+  id           String               @id @default(cuid())
+  name         String
+  slug         String               @unique
+  tagline      String?
+  city         String?
+  address      String?
+  phone        String?
+  currency     String               @default("INR")
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  owners       GymOwner[]
+  sessions     Session[]
+  plans        Plan[]
+  members      Member[]
+  memberships  Membership[]
+  payments     Payment[]
+  reminders    ReminderLog[]
+  waLogs       WhatsAppMessageLog[]
+  webhooks     WebhookEvent[]
+  auditLogs    AuditLog[]
+}
+
+model GymOwner {
+  id           String     @id @default(cuid())
+  gymId        String
+  name         String
+  email        String     @unique
+  phone        String     @unique // E.164 normalized, e.g. +919820011223
+  passwordHash String
+  role         String     @default("owner") // owner | staff
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  gym          Gym        @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  sessions     Session[]
+  payments     Payment[]  @relation("OwnerRecordedPayments")
+
+  @@index([gymId])
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  gymId      String
+  ownerId    String
+  tokenHash  String   @unique
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+
+  gym        Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  owner      GymOwner @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([gymId])
+  @@index([ownerId])
+}
+
+model Plan {
+  id           String       @id @default(cuid())
+  gymId        String
+  name         String
+  description  String?
+  pricePaise   Int
+  durationDays Int
+  featuresJson String       @default("[]")
+  isActive     Boolean      @default(true)
+  sortOrder    Int          @default(0)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  gym          Gym          @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  memberships  Membership[]
+  payments     Payment[]
+
+  @@index([gymId])
+}
+
+model Member {
+  id               String        @id @default(cuid())
+  gymId            String
+  name             String
+  phone            String        // E.164 normalized
+  emergencyContact String?
+  notes            String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  gym              Gym           @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  memberships      Membership[]
+  payments         Payment[]
+  reminders        ReminderLog[]
+
+  @@unique([gymId, phone])
+  @@index([gymId, name])
+}
+
+model Membership {
+  id                 String        @id @default(cuid())
+  gymId              String
+  memberId           String
+  planId             String
+  status             String        @default("pending") // pending | active | expired | cancelled
+  startDate          DateTime
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  autoRenew          Boolean       @default(true)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  gym                Gym           @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  member             Member        @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  plan               Plan          @relation(fields: [planId], references: [id], onDelete: Restrict)
+  payments           Payment[]
+  reminders          ReminderLog[]
+
+  @@index([gymId, status])
+  @@index([gymId, currentPeriodEnd])
+  @@index([memberId])
+}
+
+model Payment {
+  id               String     @id @default(cuid())
+  gymId            String
+  memberId         String
+  membershipId     String
+  planId           String
+  amountPaise      Int
+  currency         String     @default("INR")
+  method           String     // online | cash | upi | manual
+  status           String     @default("created") // created | paid | failed | refunded
+  provider         String     @default("mock") // mock | razorpay | stripe | cash | manual
+  paymentId        String     @unique // Idempotency key from gateway or cash tx ID
+  orderId          String?    // Gateway order / checkout session ID
+  eventId          String?    @unique // Webhook event ID for idempotency
+  checkoutToken    String?    @unique // Token for public /pay/:checkoutToken link
+  periodStart      DateTime?
+  periodEnd        DateTime?
+  paidAt           DateTime?
+  createdByOwnerId String?
+  notes            String?
+  metadataJson     String?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  gym              Gym        @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  member           Member     @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  membership       Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  plan             Plan       @relation(fields: [planId], references: [id], onDelete: Restrict)
+  createdByOwner   GymOwner?  @relation("OwnerRecordedPayments", fields: [createdByOwnerId], references: [id], onDelete: SetNull)
+
+  @@index([gymId, status])
+  @@index([gymId, method, paidAt])
+  @@index([membershipId])
+  @@index([memberId])
+}
+
+model ReminderLog {
+  id           String     @id @default(cuid())
+  gymId        String
+  membershipId String
+  memberId     String
+  stage        String     // T-5 | T-2 | T-0 | OVERDUE
+  periodEndKey String     // YYYY-MM-DD of currentPeriodEnd for cycle deduplication
+  channel      String     @default("whatsapp")
+  messageId    String?
+  status       String     @default("sent") // sent | failed
+  paymentLink  String?
+  sentAt       DateTime   @default(now())
+
+  gym          Gym        @relation(fields: [gymId], references: [id], onDelete: Cascade)
+  membership   Membership @relation(fields: [membershipId], references: [id], onDelete: Cascade)
+  member       Member     @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([membershipId, stage, periodEndKey])
+  @@index([gymId, sentAt])
+}
+
+model WhatsAppMessageLog {
+  id                String   @id @default(cuid())
+  gymId             String
+  direction         String   // inbound | outbound
+  provider          String   @default("mock") // mock | meta_cloud
+  fromPhone         String
+  toPhone           String
+  body              String
+  messageType       String   // welcome | reminder | payment_confirmation | owner_command | owner_reply | system
+  externalMessageId String?
+  status            String   @default("sent") // sent | received | failed
+  metadataJson      String?
+  createdAt         DateTime @default(now())
+
+  gym               Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+
+  @@index([gymId, createdAt])
+}
+
+model WebhookEvent {
+  id             String    @id @default(cuid())
+  gymId          String?
+  provider       String    // mock | razorpay | stripe | whatsapp
+  eventId        String    @unique
+  eventType      String
+  signatureValid Boolean   @default(false)
+  payloadJson    String
+  status         String    @default("processed") // processed | ignored_duplicate | rejected | failed
+  resultJson     String?
+  createdAt      DateTime  @default(now())
+  processedAt    DateTime?
+
+  gym            Gym?      @relation(fields: [gymId], references: [id], onDelete: SetNull)
+
+  @@index([gymId, createdAt])
+  @@index([provider, createdAt])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  gymId       String
+  actorType   String   // owner | whatsapp_owner | webhook | cron | public
+  actorId     String?
+  action      String
+  entityType  String
+  entityId    String?
+  summary     String
+  detailsJson String?
+  createdAt   DateTime @default(now())
+
+  gym         Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
+
+  @@index([gymId, createdAt])
+}
