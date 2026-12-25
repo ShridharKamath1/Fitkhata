@@ -1,12 +1,12 @@
-// Active Prisma Schema (SQLite default for one-command local dev)
-// For PostgreSQL production deployment, run `npm run db:postgres` (switches to schema.postgresql.prisma)
+// PostgreSQL Production Prisma Schema
+// Switch to this schema with: npm run db:postgres (and set DATABASE_URL to your Postgres connection string)
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -39,9 +39,9 @@ model GymOwner {
   gymId        String
   name         String
   email        String     @unique
-  phone        String     @unique // E.164 normalized, e.g. +919820011223
+  phone        String     @unique
   passwordHash String
-  role         String     @default("owner") // owner | staff
+  role         String     @default("owner")
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 
@@ -91,7 +91,7 @@ model Member {
   id               String        @id @default(cuid())
   gymId            String
   name             String
-  phone            String        // E.164 normalized
+  phone            String
   emergencyContact String?
   notes            String?
   createdAt        DateTime      @default(now())
@@ -111,7 +111,7 @@ model Membership {
   gymId              String
   memberId           String
   planId             String
-  status             String        @default("pending") // pending | active | expired | cancelled
+  status             String        @default("pending")
   startDate          DateTime
   currentPeriodStart DateTime
   currentPeriodEnd   DateTime
@@ -138,13 +138,13 @@ model Payment {
   planId           String
   amountPaise      Int
   currency         String     @default("INR")
-  method           String     // online | cash | upi | manual
-  status           String     @default("created") // created | paid | failed | refunded
-  provider         String     @default("mock") // mock | razorpay | stripe | cash | manual
-  paymentId        String     @unique // Idempotency key from gateway or cash tx ID
-  orderId          String?    // Gateway order / checkout session ID
-  eventId          String?    @unique // Webhook event ID for idempotency
-  checkoutToken    String?    @unique // Token for public /pay/:checkoutToken link
+  method           String
+  status           String     @default("created")
+  provider         String     @default("mock")
+  paymentId        String     @unique
+  orderId          String?
+  eventId          String?    @unique
+  checkoutToken    String?    @unique
   periodStart      DateTime?
   periodEnd        DateTime?
   paidAt           DateTime?
@@ -171,11 +171,11 @@ model ReminderLog {
   gymId        String
   membershipId String
   memberId     String
-  stage        String     // T-5 | T-2 | T-0 | OVERDUE
-  periodEndKey String     // YYYY-MM-DD of currentPeriodEnd for cycle deduplication
+  stage        String
+  periodEndKey String
   channel      String     @default("whatsapp")
   messageId    String?
-  status       String     @default("sent") // sent | failed
+  status       String     @default("sent")
   paymentLink  String?
   sentAt       DateTime   @default(now())
 
@@ -190,14 +190,14 @@ model ReminderLog {
 model WhatsAppMessageLog {
   id                String   @id @default(cuid())
   gymId             String
-  direction         String   // inbound | outbound
-  provider          String   @default("mock") // mock | meta_cloud
+  direction         String
+  provider          String   @default("mock")
   fromPhone         String
   toPhone           String
   body              String
-  messageType       String   // welcome | reminder | payment_confirmation | owner_command | owner_reply | system
+  messageType       String
   externalMessageId String?
-  status            String   @default("sent") // sent | received | failed
+  status            String   @default("sent")
   metadataJson      String?
   createdAt         DateTime @default(now())
 
@@ -209,12 +209,12 @@ model WhatsAppMessageLog {
 model WebhookEvent {
   id             String    @id @default(cuid())
   gymId          String?
-  provider       String    // mock | razorpay | stripe | whatsapp
+  provider       String
   eventId        String    @unique
   eventType      String
   signatureValid Boolean   @default(false)
   payloadJson    String
-  status         String    @default("processed") // processed | ignored_duplicate | rejected | failed
+  status         String    @default("processed")
   resultJson     String?
   createdAt      DateTime  @default(now())
   processedAt    DateTime?
@@ -228,7 +228,7 @@ model WebhookEvent {
 model AuditLog {
   id          String   @id @default(cuid())
   gymId       String
-  actorType   String   // owner | whatsapp_owner | webhook | cron | public
+  actorType   String
   actorId     String?
   action      String
   entityType  String
