@@ -61,6 +61,13 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     return;
   }
 
+  if (!session.gym.isActive) {
+    await prisma.session.deleteMany({ where: { id: session.id } });
+    res.clearCookie(env.sessionCookieName, { path: '/' });
+    res.status(403).json({ error: 'This gym account is inactive' });
+    return;
+  }
+
   req.auth = {
     sessionId: session.id,
     ownerId: session.ownerId,

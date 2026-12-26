@@ -1,4 +1,4 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DashboardLayout } from './components/Layout';
 import { LoginPage } from './pages/LoginPage';
@@ -10,6 +10,10 @@ import { QrOnboardingPage } from './pages/QrOnboardingPage';
 import { WhatsAppSimulatorPage } from './pages/WhatsAppSimulatorPage';
 import { AutomationPage } from './pages/AutomationPage';
 import { PlansSettingsPage } from './pages/PlansSettingsPage';
+import { SuperAdminProvider } from './context/SuperAdminContext';
+import { SuperAdminLoginPage } from './pages/SuperAdminLoginPage';
+import { SuperAdminDashboardPage } from './pages/SuperAdminDashboardPage';
+import { useSuperAdmin } from './context/SuperAdminContext';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { owner, loading } = useAuth();
@@ -26,16 +30,27 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-export default function App() {
+function SuperAdminProtectedRoute({ children }: { children: React.ReactNode }) {
+  const { admin, loading } = useSuperAdmin();
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#f5f7f6] text-sm text-slate-500">
+        Loading administration console…
+      </div>
+    );
+  }
+  if (!admin) return <Navigate to="/super-admin/login" replace />;
+  return <>{children}</>;
+}
+
+function GymOwnerApp() {
   return (
     <AuthProvider>
       <Routes>
-        {/* Public routes */}
         <Route path="/login" element={<LoginPage />} />
         <Route path="/join/:gymSlug" element={<JoinPage />} />
         <Route path="/pay/:token" element={<CheckoutPage />} />
 
-        {/* Protected multi-tenant owner dashboard */}
         <Route
           path="/dashboard"
           element={
@@ -57,4 +72,28 @@ export default function App() {
       </Routes>
     </AuthProvider>
   );
+}
+
+function SuperAdminApp() {
+  return (
+    <SuperAdminProvider>
+      <Routes>
+        <Route path="/super-admin/login" element={<SuperAdminLoginPage />} />
+        <Route
+          path="/super-admin"
+          element={
+            <SuperAdminProtectedRoute>
+              <SuperAdminDashboardPage />
+            </SuperAdminProtectedRoute>
+          }
+        />
+        <Route path="*" element={<Navigate to="/super-admin" replace />} />
+      </Routes>
+    </SuperAdminProvider>
+  );
+}
+
+export default function App() {
+  const location = useLocation();
+  return location.pathname.startsWith('/super-admin') ? <SuperAdminApp /> : <GymOwnerApp />;
 }

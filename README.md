@@ -15,7 +15,8 @@ Full-stack MVP built with **React (TypeScript + Vite + Tailwind CSS)**, **Node.j
 ├── tsconfig.server.json
 ├── vite.config.ts
 ├── scripts/
-│   └── switch-db.mjs                # Switch Prisma schema between SQLite & PostgreSQL
+│   ├── switch-db.mjs                # Switch Prisma schema between SQLite & PostgreSQL
+│   └── create-super-admin.ts        # One-time Super Admin bootstrap
 ├── prisma/
 │   ├── schema.prisma                # Active schema (SQLite default)
 │   ├── schema.postgresql.prisma     # PostgreSQL production schema
@@ -26,7 +27,8 @@ Full-stack MVP built with **React (TypeScript + Vite + Tailwind CSS)**, **Node.j
 │       ├── config/
 │       │   └── env.ts
 │       ├── middleware/
-│       │   └── auth.ts              # Multi-tenant session auth (cookie + Bearer)
+│       │   ├── auth.ts              # Multi-tenant session auth (cookie + Bearer)
+│       │   └── superAdminAuth.ts    # Separate platform-admin session auth
 │       ├── lib/
 │       │   ├── prisma.ts
 │       │   ├── crypto.ts            # scrypt password hashing + HMAC-SHA256 verification
@@ -46,16 +48,19 @@ Full-stack MVP built with **React (TypeScript + Vite + Tailwind CSS)**, **Node.j
 │           ├── public.ts            # /join/:gymSlug & /pay/:token checkout endpoints
 │           ├── payments.ts          # /api/payments/checkout & /api/webhooks/payments
 │           ├── whatsapp.ts          # /api/webhooks/whatsapp & simulator
-│           └── admin.ts             # Tenant-isolated dashboard APIs
+│           ├── admin.ts             # Tenant-isolated dashboard APIs
+│           └── superAdmin.ts        # /api/super-admin platform APIs
 └── src/
     ├── main.tsx
     ├── App.tsx
     ├── index.css
     ├── types.ts
     ├── context/
-    │   └── AuthContext.tsx
+    │   ├── AuthContext.tsx
+    │   └── SuperAdminContext.tsx
     ├── lib/
     │   ├── api.ts
+    │   ├── superAdminApi.ts
     │   └── format.ts
     ├── components/
     │   ├── Layout.tsx
@@ -65,6 +70,8 @@ Full-stack MVP built with **React (TypeScript + Vite + Tailwind CSS)**, **Node.j
     │   └── AddMemberModal.tsx
     └── pages/
         ├── LoginPage.tsx
+        ├── SuperAdminLoginPage.tsx  # /super-admin/login
+        ├── SuperAdminDashboardPage.tsx # /super-admin platform console
         ├── JoinPage.tsx             # /join/:gymSlug mobile-first QR onboarding
         ├── CheckoutPage.tsx         # /pay/:token Razorpay/Stripe-compatible sandbox checkout
         ├── OverviewPage.tsx         # KPIs, collection split, quick actions & audit log
@@ -124,3 +131,21 @@ Open **http://localhost:5173**!
    npm run db:seed
    ```
    (To switch back to SQLite anytime: `npm run db:sqlite`.)
+
+## Super Admin Access
+
+The platform console is available at `/super-admin/login` and uses credentials and sessions separate from gym owners. There is no public Super Admin registration endpoint.
+
+After the Super Admin schema has been applied to the intended database, set these variables in the server environment and run the bootstrap command once:
+
+```text
+SUPER_ADMIN_NAME=Platform Administrator
+SUPER_ADMIN_EMAIL=admin@example.com
+SUPER_ADMIN_PASSWORD=<unique password with at least 12 characters>
+```
+
+```bash
+npm run super-admin:create
+```
+
+The script creates the account only if that normalized email does not already exist. It does not print the password or hash, and it must not be run against production without approval.

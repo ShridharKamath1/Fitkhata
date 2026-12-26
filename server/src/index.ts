@@ -9,6 +9,7 @@ import { publicRouter } from './routes/public';
 import { paymentsRouter } from './routes/payments';
 import { whatsappRouter } from './routes/whatsapp';
 import { adminRouter } from './routes/admin';
+import { superAdminRouter } from './routes/superAdmin';
 import { startReminderCronJob } from './jobs/reminderJob';
 
 const app = express();
@@ -41,6 +42,7 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+app.use('/api/super-admin', superAdminRouter);
 app.use('/api/auth', authRouter);
 app.use('/api', publicRouter);
 app.use('/api', paymentsRouter);

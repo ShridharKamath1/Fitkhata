@@ -15,6 +15,7 @@ const loginSchema = z.object({
 // Lists seeded gyms' public emails/slugs for easy demo login UX
 authRouter.get('/demo-gyms', async (_req, res) => {
   const gyms = await prisma.gym.findMany({
+    where: { isActive: true },
     orderBy: { createdAt: 'asc' },
     include: {
       owners: {
@@ -52,6 +53,11 @@ authRouter.post('/login', async (req, res) => {
 
   if (!owner || !verifyPassword(parsed.data.password, owner.passwordHash)) {
     res.status(401).json({ error: 'Invalid email or password.' });
+    return;
+  }
+
+  if (!owner.gym.isActive) {
+    res.status(403).json({ error: 'This gym account is inactive.' });
     return;
   }
 

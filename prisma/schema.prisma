@@ -19,6 +19,7 @@ model Gym {
   address      String?
   phone        String?
   currency     String               @default("INR")
+  isActive     Boolean              @default(true)
   createdAt    DateTime             @default(now())
   updatedAt    DateTime             @updatedAt
 
@@ -240,4 +241,29 @@ model AuditLog {
   gym         Gym      @relation(fields: [gymId], references: [id], onDelete: Cascade)
 
   @@index([gymId, createdAt])
+}
+
+model SuperAdmin {
+  id           String               @id @default(cuid())
+  name         String
+  email        String               @unique
+  passwordHash String
+  isActive     Boolean              @default(true)
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  sessions     SuperAdminSession[]
+}
+
+model SuperAdminSession {
+  id            String     @id @default(cuid())
+  superAdminId  String
+  tokenHash     String     @unique
+  expiresAt     DateTime
+  createdAt     DateTime   @default(now())
+
+  superAdmin    SuperAdmin @relation(fields: [superAdminId], references: [id], onDelete: Cascade)
+
+  @@index([superAdminId])
+  @@index([expiresAt])
 }
