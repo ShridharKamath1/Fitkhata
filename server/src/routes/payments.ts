@@ -124,7 +124,7 @@ paymentsRouter.post('/webhooks/payments', async (req, res) => {
 
 // Dashboard helper: replay an already-paid webhook event to prove double-webhook idempotency live
 paymentsRouter.post('/admin/payments/test-double-webhook', requireAuth, async (req, res) => {
-  const { paymentId } = req.body as { paymentId?: string };
+  const { paymentId } = (req.body ?? {}) as { paymentId?: string };
 
   const target = paymentId
     ? await prisma.payment.findFirst({
