@@ -17,6 +17,7 @@ export interface SuperAdminGym {
   currency: string;
   isActive: boolean;
   createdAt: string;
+  owners?: SuperAdminOwner[];
 }
 
 export interface SuperAdminOwner {
@@ -92,7 +93,13 @@ export async function superAdminFetch<T>(
     try {
       data = JSON.parse(text);
     } catch {
-      data = { error: text };
+      const trimmed = text.trim();
+      const looksLikeHtml = trimmed.startsWith('<!') || trimmed.startsWith('<html');
+      data = {
+        error: looksLikeHtml
+          ? `Server returned HTML instead of JSON (${response.status}). Make sure the API server is running on port 4000.`
+          : trimmed,
+      };
     }
   }
 

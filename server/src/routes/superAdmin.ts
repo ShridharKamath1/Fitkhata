@@ -1,5 +1,6 @@
 
 import { Router, type Response } from 'express';
+import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import {
@@ -8,6 +9,7 @@ import {
   sha256Hex,
   verifyPassword,
 } from '../lib/crypto';
+import { isValidPhone, normalizePhone } from '../lib/phone';
 import {
   requireSuperAdmin,
   SUPER_ADMIN_COOKIE,
@@ -16,6 +18,37 @@ import {
 export const superAdminRouter = Router();
 
 const SESSION_HOURS = 12;
+
+function formatZodError(error: z.ZodError): string {
+  const issue = error.issues[0];
+  if (!issue) return 'Invalid details provided';
+  const fieldLabels: Record<string, string> = {
+    name: 'Gym name',
+    slug: 'URL slug',
+    currency: 'Currency',
+    ownerName: 'Owner name',
+    ownerEmail: 'Owner email',
+    ownerPhone: 'Owner phone',
+    ownerPassword: 'Temporary password',
+    password: 'Password',
+    ownerId: 'Owner ID',
+    confirmSlug: 'Slug confirmation',
+  };
+  const key = String(issue.path[0] ?? '');
+  const label = fieldLabels[key];
+  return label ? `${label}: ${issue.message}` : issue.message;
+}
+
+function handlePrismaUniqueError(error: unknown, res: Response): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+    const target = Array.isArray(error.meta?.target)
+      ? error.meta.target.join(', ')
+      : String(error.meta?.target ?? 'value');
+    res.status(409).json({ error: `That ${target} is already in use.` });
+    return true;
+  }
+  return false;
+}
 
 function routeParam(value: string | string[] | undefined): string | undefined {
   const param = Array.isArray(value) ? value[0] : value;
@@ -45,7 +78,7 @@ function clearSuperAdminCookie(res: Response) {
 superAdminRouter.post('/login', async (req, res, next) => {
   try {
     const parsed = z.object({
-      email: z.string().email(),
+      email: z.string().trim().email(),
       password: z.string().min(1),
     }).safeParse(req.body);
 
@@ -171,6 +204,16 @@ superAdminRouter.get('/gyms', requireSuperAdmin, async (req, res, next) => {
         currency: true,
         isActive: true,
         createdAt: true,
+        owners: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            phone: true,
+            role: true,
+          },
+          orderBy: { createdAt: 'asc' },
+        },
       },
     });
 
@@ -184,42 +227,61 @@ superAdminRouter.get('/gyms', requireSuperAdmin, async (req, res, next) => {
 superAdminRouter.post('/gyms', requireSuperAdmin, async (req, res, next) => {
   try {
     const parsed = z.object({
-      name: z.string().trim().min(2),
-      slug: z.string().trim().min(2).regex(/^[a-z0-9-]+$/),
+      name: z.string().trim().min(2, 'Must be at least 2 characters'),
+      slug: z
+        .string()
+        .trim()
+        .toLowerCase()
+        .min(2, 'Must be at least 2 characters')
+        .regex(/^[a-z0-9-]+$/, 'Use only lowercase letters, numbers, and hyphens'),
       city: z.string().trim().optional().default(''),
       address: z.string().trim().optional().default(''),
       phone: z.string().trim().optional().default(''),
       tagline: z.string().trim().optional().default(''),
-      currency: z.string().trim().optional().default('INR'),
-      ownerName: z.string().trim().min(2),
-      ownerEmail: z.string().email(),
-      ownerPhone: z.string().trim().min(5),
-      ownerPassword: z.string().min(8),
+      currency: z.string().trim().toUpperCase().min(1, 'Required').optional().default('INR'),
+      ownerName: z.string().trim().min(2, 'Must be at least 2 characters'),
+      ownerEmail: z.string().trim().toLowerCase().email('Enter a valid email address'),
+      ownerPhone: z.string().trim().min(8, 'Enter a valid phone number'),
+      ownerPassword: z.string().min(8, 'Must be at least 8 characters'),
     }).safeParse(req.body);
 
     if (!parsed.success) {
       res.status(400).json({
-        error: 'Invalid gym or owner details',
+        error: formatZodError(parsed.error),
         details: parsed.error.flatten(),
       });
       return;
     }
 
     const data = parsed.data;
-    const ownerEmail = data.ownerEmail.toLowerCase();
+    const ownerEmail = data.ownerEmail;
+    const ownerPhone = normalizePhone(data.ownerPhone);
 
-    const [existingGym, existingOwner] = await Promise.all([
-      prisma.gym.findUnique({ where: { slug: data.slug } }),
-      prisma.gymOwner.findUnique({ where: { email: ownerEmail } }),
-    ]);
-
-    if (existingGym) {
-      res.status(409).json({ error: 'That gym slug is already in use' });
+    if (!isValidPhone(ownerPhone)) {
+      res.status(400).json({
+        error: 'Owner phone: Enter a valid phone number (e.g. 9876543210 or +919876543210).',
+      });
       return;
     }
 
-    if (existingOwner) {
-      res.status(409).json({ error: 'That owner email is already in use' });
+    const [existingGym, existingOwnerEmail, existingOwnerPhone] = await Promise.all([
+      prisma.gym.findUnique({ where: { slug: data.slug } }),
+      prisma.gymOwner.findUnique({ where: { email: ownerEmail } }),
+      prisma.gymOwner.findUnique({ where: { phone: ownerPhone } }),
+    ]);
+
+    if (existingGym) {
+      res.status(409).json({ error: `The gym slug "${data.slug}" is already in use.` });
+      return;
+    }
+
+    if (existingOwnerEmail) {
+      res.status(409).json({ error: `The owner email "${ownerEmail}" is already in use.` });
+      return;
+    }
+
+    if (existingOwnerPhone) {
+      res.status(409).json({ error: `The owner phone "${ownerPhone}" is already in use.` });
       return;
     }
 
@@ -232,7 +294,7 @@ superAdminRouter.post('/gyms', requireSuperAdmin, async (req, res, next) => {
           address: data.address || null,
           phone: data.phone || null,
           tagline: data.tagline || null,
-          currency: data.currency,
+          currency: data.currency || 'INR',
           isActive: true,
         },
       });
@@ -242,7 +304,7 @@ superAdminRouter.post('/gyms', requireSuperAdmin, async (req, res, next) => {
           gymId: gym.id,
           name: data.ownerName,
           email: ownerEmail,
-          phone: data.ownerPhone,
+          phone: ownerPhone,
           passwordHash: hashPassword(data.ownerPassword),
           role: 'owner',
         },
@@ -258,9 +320,11 @@ superAdminRouter.post('/gyms', requireSuperAdmin, async (req, res, next) => {
         id: result.owner.id,
         name: result.owner.name,
         email: result.owner.email,
+        phone: result.owner.phone,
       },
     });
   } catch (error) {
+    if (handlePrismaUniqueError(error, res)) return;
     next(error);
   }
 });
@@ -317,17 +381,28 @@ superAdminRouter.get('/gyms/:id', requireSuperAdmin, async (req, res, next) => {
 superAdminRouter.patch('/gyms/:id', requireSuperAdmin, async (req, res, next) => {
   try {
     const parsed = z.object({
-      name: z.string().trim().min(2).optional(),
-      slug: z.string().trim().min(2).regex(/^[a-z0-9-]+$/).optional(),
+      name: z.string().trim().min(2, 'Must be at least 2 characters').optional(),
+      slug: z
+        .string()
+        .trim()
+        .toLowerCase()
+        .min(2, 'Must be at least 2 characters')
+        .regex(/^[a-z0-9-]+$/, 'Use only lowercase letters, numbers, and hyphens')
+        .optional(),
       city: z.string().trim().nullable().optional(),
       address: z.string().trim().nullable().optional(),
       phone: z.string().trim().nullable().optional(),
       tagline: z.string().trim().nullable().optional(),
-      currency: z.string().trim().min(1).optional(),
+      currency: z.string().trim().toUpperCase().min(1, 'Required').optional(),
       isActive: z.boolean().optional(),
     }).safeParse(req.body);
 
-    if (!parsed.success || Object.keys(parsed.data || {}).length === 0) {
+    if (!parsed.success) {
+      res.status(400).json({ error: formatZodError(parsed.error), details: parsed.error.flatten() });
+      return;
+    }
+
+    if (Object.keys(parsed.data).length === 0) {
       res.status(400).json({ error: 'Provide valid gym details to update' });
       return;
     }
@@ -380,6 +455,7 @@ superAdminRouter.patch('/gyms/:id', requireSuperAdmin, async (req, res, next) =>
 
     res.json({ message: 'Gym updated successfully', gym: updated });
   } catch (error) {
+    if (handlePrismaUniqueError(error, res)) return;
     next(error);
   }
 });
@@ -439,7 +515,7 @@ superAdminRouter.post(
 superAdminRouter.delete('/gyms/:id', requireSuperAdmin, async (req, res, next) => {
   try {
     const parsed = z.object({
-      confirmSlug: z.string().min(1),
+      confirmSlug: z.string().trim().min(1),
     }).safeParse(req.body);
 
     if (!parsed.success) {
@@ -475,11 +551,26 @@ superAdminRouter.delete('/gyms/:id', requireSuperAdmin, async (req, res, next) =
       return;
     }
 
-    const deleted = await prisma.gym.deleteMany({
-      where: { id: gym.id, isActive: false },
+    // Delete dependent records that reference Plan with onDelete: Restrict
+    // before deleting the Gym itself (which avoids FK cascade order errors in Postgres).
+    const deletedCount = await prisma.$transaction(async (tx) => {
+      const current = await tx.gym.findUnique({
+        where: { id: gym.id },
+        select: { isActive: true },
+      });
+      if (!current || current.isActive) return 0;
+
+      await tx.reminderLog.deleteMany({ where: { gymId: gym.id } });
+      await tx.payment.deleteMany({ where: { gymId: gym.id } });
+      await tx.membership.deleteMany({ where: { gymId: gym.id } });
+      await tx.plan.deleteMany({ where: { gymId: gym.id } });
+      const deleted = await tx.gym.deleteMany({
+        where: { id: gym.id, isActive: false },
+      });
+      return deleted.count;
     });
 
-    if (deleted.count === 0) {
+    if (deletedCount === 0) {
       res.status(409).json({ error: 'Gym status changed. Refresh and try again.' });
       return;
     }

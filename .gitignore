@@ -8,3 +8,7 @@ dist-server/
 *.db-shm
 .DS_Store
 *.log
+
+.env*
+!.env.example
+*.backup
